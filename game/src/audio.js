@@ -66,9 +66,21 @@ export class SoundKit {
     this.tone({ freq: 340, freqEnd: 180, type: 'square', dur: 0.16, vol: 0.10, at: 0.28 });
   }
   jump() { this.tone({ freq: 300, freqEnd: 660, type: 'sine', dur: 0.14, vol: 0.22 }); }
+  dash() { // a rushing whoosh as the turkey bursts forward
+    this.noise({ dur: 0.34, vol: 0.26, freq: 500, q: 0.7, sweepTo: 2600 });
+    this.tone({ freq: 240, freqEnd: 540, type: 'triangle', dur: 0.22, vol: 0.14 });
+  }
   corn() {
     this.tone({ freq: 880, type: 'sine', dur: 0.07, vol: 0.22 });
     this.tone({ freq: 1320, type: 'sine', dur: 0.1, vol: 0.22, at: 0.06 });
+  }
+  goldenCorn() { // a little sparkle arpeggio for the rare golden cob
+    const notes = [1318, 1568, 2093, 2637];
+    notes.forEach((f, i) => this.tone({ freq: f, type: 'sine', dur: 0.12, vol: 0.2, at: i * 0.055 }));
+  }
+  alert() { // the farmer's lunge telegraph: two sharp chirps
+    this.tone({ freq: 1180, type: 'square', dur: 0.06, vol: 0.14 });
+    this.tone({ freq: 1180, type: 'square', dur: 0.06, vol: 0.14, at: 0.09 });
   }
   closeCall() { this.tone({ freq: 1040, freqEnd: 1560, type: 'triangle', dur: 0.12, vol: 0.2 }); }
   knifeWhistle() { this.tone({ freq: 2400, freqEnd: 500, type: 'sine', dur: 0.42, vol: 0.16 }); }

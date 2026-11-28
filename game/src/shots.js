@@ -1,8 +1,10 @@
 // Gobble Run — deterministic screenshot scenes. With ?shot=<name>&seed=<n>
 // the game poses a fixed scene rendered by its own code, so the maker's
-// screenshots are real frames of the game: title, farm, kitchen, escaped.
+// screenshots are real frames of the game: title, hiding, kitchen, escaped.
+// The body gets the "shotmode" class so the canvas fills the window exactly
+// and the capture is the game's own 1280x720 frame, nothing else.
 
-import { PPM } from './config.js';
+import { PPM, STAMINA } from './config.js';
 
 function scatterLeaves(game, seedLeaves) {
   game.leaves = seedLeaves.map(([x, y, hue]) => ({ x, y, vx: -30, vy: 30, rot: x * 0.01, vr: 1, hue }));
@@ -12,6 +14,7 @@ export function applyShot(game) {
   const params = new URLSearchParams(location.search);
   const shot = params.get('shot');
   if (!shot) return false;
+  document.body.classList.add('shotmode');
   const seed = Number(params.get('seed')) || 1;
   game.reset(seed);
   game.frozen = true;
@@ -22,26 +25,32 @@ export function applyShot(game) {
     game.state = 'title';
     return true;
   }
-  if (shot === 'farm') {
-    // pose the turkey a stride before a fence it is about to hurdle
+  if (shot === 'hiding') {
+    // the stealth showcase: turkey tucked into a haystack in the Fields,
+    // only eyes and tail tip showing, while the farmer searches beside it
+    const stack = game.world.haystacks.find(s => s.x >= 300 * PPM) ?? game.world.haystacks[0];
     const t = game.turkey;
-    const fence = game.world.solids.find(s => s.kind === 'fence' && s.x > 90 * PPM);
-    t.x = (fence ? fence.x : 126 * PPM) - 3 * PPM;
-    t.vx = 400;
-    t.phase = 2.3;
-    game.farmer.x = t.x - 6.5 * PPM;
-    game.farmer.state = 'chase';
-    game.farmer.phase = 1.2;
+    t.x = stack.x + stack.w / 2;
+    t.ducking = true;
+    t.hidden = true;
+    t.stamina = STAMINA.max * 0.82;
+    game.farmer.x = stack.x + stack.w + 1.1 * PPM;
+    game.farmer.state = 'look';
+    game.farmer.stateT = 0.4;
+    game.farmer.facing = -1;
+    game.farmer.phase = 0.8;
     game.distBest = Math.floor(t.x / PPM);
-    game.score = 1100 + game.distBest;
-    game.corn = 7;
-    game.runTime = 41;
-    game.camX = t.x - 400;
+    game.score = 2350 + game.distBest;
+    game.corn = 11;
+    game.lives = 3;
+    game.runTime = 57;
+    game.camX = t.x - 520;
     game.state = 'play';
     return true;
   }
   if (shot === 'kitchen') {
-    // find a falling-knife spot with an oven in the same frame
+    // find a falling-knife spot with an oven in the same frame; the turkey
+    // is mid-dash beneath the knife, stamina bar partly drained
     let knife = null, oven = null;
     for (const k of game.world.knives) {
       const ov = game.world.ovens.find(o => Math.abs(o.x - k.x) < 26 * PPM);
@@ -50,8 +59,10 @@ export function applyShot(game) {
     }
     const t = game.turkey;
     t.x = knife.x - 3.4 * PPM;
-    t.vx = 410;
+    t.vx = 640;
     t.phase = 4.1;
+    t.dashing = true;
+    t.stamina = STAMINA.max * 0.44;
     knife.state = 'falling';
     knife.y = 255;
     if (oven) {

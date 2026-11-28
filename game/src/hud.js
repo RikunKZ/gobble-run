@@ -1,7 +1,8 @@
 // Gobble Run — the heads-up display: score, distance, lives, the progress
-// bar to the Freedom Gate, the farmer proximity meter, and floating popups.
+// bar to the Freedom Gate, the farmer proximity meter, the dash stamina
+// bar, the HIDDEN badge, and floating popups.
 
-import { LIVES, PPM, STAGES, TRACK_METERS, VIEW_W } from './config.js';
+import { LIVES, PPM, STAGES, STAMINA, TRACK_METERS, VIEW_W } from './config.js';
 import { drawTurkey } from './sprites.js';
 
 export class Popups {
@@ -92,10 +93,27 @@ export function drawHUD(ctx, g, time) {
   ctx.fillStyle = close ? '#ff5a3c' : '#ffb03a';
   ctx.fillRect(30, 130, 190 * Math.max(0, 1 - Math.min(30, gapM) / 30), 8);
 
+  // dash stamina, under the farmer meter: green while it lasts, amber low
+  const stam = Math.max(0, Math.min(1, (g.turkey.stamina ?? STAMINA.max) / STAMINA.max));
+  panel(ctx, 16, 158, 218, 40);
+  ctx.fillStyle = '#ffd98a'; ctx.font = 'bold 13px Georgia, serif'; ctx.textAlign = 'left';
+  ctx.fillText(g.turkey.dashing ? '⚡ DASH!' : 'STAMINA', 30, 176);
+  ctx.fillStyle = 'rgba(255,243,207,0.25)';
+  ctx.fillRect(30, 182, 190, 8);
+  ctx.fillStyle = stam > 0.3 ? '#7ed957' : '#ffb03a';
+  ctx.fillRect(30, 182, 190 * stam, 8);
+
   if (g.turkey.hidden) {
-    ctx.font = 'bold 20px Georgia, serif'; ctx.textAlign = 'center';
-    ctx.fillStyle = '#ffe9a8';
-    ctx.fillText('HIDDEN… hold still!', VIEW_W / 2, 120);
+    // a pill badge, top centre: the stealth state, readable at a glance
+    const label = 'HIDDEN — hold still!';
+    ctx.font = 'bold 19px Georgia, serif'; ctx.textAlign = 'center';
+    const w = ctx.measureText(label).width + 40;
+    ctx.fillStyle = 'rgba(46,64,20,0.85)';
+    ctx.beginPath(); ctx.roundRect(VIEW_W / 2 - w / 2, 92, w, 36, 18); ctx.fill();
+    ctx.strokeStyle = '#b7d977'; ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.roundRect(VIEW_W / 2 - w / 2, 92, w, 36, 18); ctx.stroke();
+    ctx.fillStyle = '#e6f5b8';
+    ctx.fillText(label, VIEW_W / 2, 117);
   }
   if (g.sound.muted) {
     ctx.font = 'bold 14px Georgia, serif'; ctx.textAlign = 'right';

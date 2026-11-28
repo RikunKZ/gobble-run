@@ -21,3 +21,15 @@ canvas#game {
   box-shadow: 0 18px 50px rgba(0, 0, 0, 0.55);
 }
 #hint { margin: 10px 0 0; font-size: 14px; letter-spacing: 0.04em; opacity: 0.75; }
+/* screenshot mode (?shot=…): the canvas fills the window edge to edge, so a
+   capture is exactly the game's 1280x720 frame */
+body.shotmode { background: #000; }
+body.shotmode #stage { padding: 0; }
+body.shotmode canvas#game {
+  width: 100vw;
+  height: 100vh;
+  border: none;
+  border-radius: 0;
+  box-shadow: none;
+}
+body.shotmode #hint { display: none; }

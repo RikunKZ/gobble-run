@@ -2,8 +2,11 @@
 // States: chase -> (turkey hides) -> search -> look -> walkpast -> gone ->
 // return (re-enters from behind). If the turkey shows itself while he is
 // searching nearby, it is SPOTTED and the chase is back on.
+// In a chase he also LUNGES: close in, he crouches with a "!" for a
+// heartbeat (the telegraph), then bursts forward — dodge it and he is
+// winded, and the dodge earns the near-miss bonus.
 
-import { FARMER, PPM, TURKEY } from './config.js';
+import { FARMER, LUNGE, PPM, TURKEY } from './config.js';
 
 export class Farmer {
   constructor() {
@@ -17,6 +20,9 @@ export class Farmer {
     this.stateT = 0;         // time in the current state
     this.stunT = 0;
     this.windedT = 0;        // slower for a while after losing the trail
+    this.lungePhase = null;  // null | 'windup' | 'lunge'
+    this.lungeT = 0;         // time left in the current lunge phase
+    this.lungeCd = 0;        // cooldown before the next lunge
     this.events = [];        // 'spotted' etc., drained by the game each frame
   }
 
@@ -28,21 +34,34 @@ export class Farmer {
     this.stateT = 0;
     this.stunT = 0;
     this.windedT = 0;
+    this.lungePhase = null;
+    this.lungeT = 0;
+    this.lungeCd = 0;
     this.events = [];
   }
 
   knockBack() {
     this.x -= 5 * PPM;
     this.stunT = 0.9;
+    this.lungePhase = null;
+    this.lungeCd = Math.max(this.lungeCd, 1.2);
     if (this.state !== 'chase') this.state = 'chase';
   }
 
   get confused() { return this.state === 'look'; }
 
+  // the bubble over his head: "?" while searching, "!" while winding up
+  get mark() {
+    if (this.state === 'look') return '?';
+    if (this.lungePhase === 'windup') return '!';
+    return null;
+  }
+
   update(dt, turkey, stageIndex) {
     this.stateT += dt;
     if (this.stunT > 0) this.stunT -= dt;
     if (this.windedT > 0) this.windedT -= dt;
+    if (this.lungeCd > 0) this.lungeCd -= dt;
     const gap = turkey.x - this.x;               // > 0: farmer behind
     const seesTurkey = !turkey.hidden;
     if (seesTurkey) { this.lastSeenX = turkey.x; this.unseenT = 0; }
@@ -53,6 +72,37 @@ export class Farmer {
       case 'chase': {
         if (turkey.hidden && this.unseenT > 0.45) {
           this.state = 'search'; this.stateT = 0;
+          this.lungePhase = null;
+          break;
+        }
+        // --- the lunge: telegraphed windup, then a burst forward
+        if (this.lungePhase === 'windup') {
+          target = 0;
+          this.lungeT -= dt;
+          if (this.lungeT <= 0) { this.lungePhase = 'lunge'; this.lungeT = LUNGE.burst; }
+          this.facing = 1;
+          break;
+        }
+        if (this.lungePhase === 'lunge') {
+          target = LUNGE.speed;
+          this.lungeT -= dt;
+          if (this.lungeT <= 0) {
+            this.lungePhase = null;
+            this.lungeCd = LUNGE.cooldown;
+            this.windedT = Math.max(this.windedT, 0.8);
+            // he grabbed at air: the turkey jumped it or outran it
+            if (turkey.invulnT <= 0 && (gap > 2.2 * PPM || turkey.y > 42)) this.events.push('lunge-missed');
+          }
+          this.facing = 1;
+          break;
+        }
+        if (this.lungeCd <= 0 && this.stunT <= 0 && gap > FARMER.grabRange + 8 && gap < LUNGE.range
+            && turkey.y < 60 && !turkey.dashing) {
+          this.lungePhase = 'windup';
+          this.lungeT = LUNGE.windup;
+          this.events.push('lunge-warn');
+          target = 0;
+          this.facing = 1;
           break;
         }
         const bonus = stageIndex * FARMER.stageBonus;
@@ -61,6 +111,9 @@ export class Farmer {
         else target = FARMER.closeSpeed + bonus * 0.5;
         if (this.windedT > 0) target *= 0.82;
         if (turkey.boostT > 0) target = Math.max(target, TURKEY.maxSpeed * 0.98);
+        // a dashing turkey pulls away cleanly: his rubber-band caps out
+        // below dash speed, so a well-timed dash always buys ground
+        if (turkey.dashing) target = Math.min(target, TURKEY.dashSpeed * 0.93);
         this.facing = 1;
         break;
       }

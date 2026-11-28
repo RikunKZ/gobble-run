@@ -6,19 +6,31 @@ const KEYMAP = {
   ArrowRight: 'right', KeyD: 'right',
   ArrowUp: 'jump', KeyW: 'jump', Space: 'jump',
   ArrowDown: 'down', KeyS: 'down',
+  ShiftLeft: 'dash', ShiftRight: 'dash',
   KeyP: 'pause', KeyM: 'mute', Enter: 'confirm',
 };
+
+const DOUBLE_TAP_SECONDS = 0.28;
 
 export class Input {
   constructor(canvas) {
     this.held = new Set();
     this.pressed = new Set();
     this.clicked = false;
+    this.lastRightTap = -9;   // for double-tap → dashing
     addEventListener('keydown', (e) => {
       const action = KEYMAP[e.code];
       if (!action) return;
       if (['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Space'].includes(e.code)) e.preventDefault();
-      if (!e.repeat) this.pressed.add(action);
+      if (!e.repeat) {
+        this.pressed.add(action);
+        if (action === 'right') {
+          // a second → tap in quick succession is also a dash
+          const now = performance.now() / 1000;
+          if (now - this.lastRightTap < DOUBLE_TAP_SECONDS) this.pressed.add('dash');
+          this.lastRightTap = now;
+        }
+      }
       this.held.add(action);
       this.anyGesture?.();
     });

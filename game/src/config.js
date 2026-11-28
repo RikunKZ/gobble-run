@@ -13,9 +13,28 @@ export const TURKEY = {
   height: 56,
   duckHeight: 34,
   maxSpeed: 440,                      // px/s  (11 m/s)
+  dashSpeed: 680,                     // px/s while dashing
   accel: 1500,
   jumpVel: 500,
   coyote: 0.09,
+};
+
+// Dash: hold Shift, or double-tap →, for a burst of speed. It drains the
+// stamina bar; the bar refills while the turkey is not dashing.
+export const STAMINA = {
+  max: 100,
+  drainPerSec: 52,                    // a full bar buys about two seconds of dash
+  regenPerSec: 24,
+  tapCost: 14,                        // minimum stamina to start a double-tap burst
+  tapBurst: 0.45,                     // seconds of dash a double-tap grants
+};
+
+export const LUNGE = {
+  range: 4.4 * PPM,                   // the farmer lunges when this close
+  windup: 0.45,                       // seconds of crouched telegraph ("!")
+  burst: 0.38,                        // seconds of lunge speed
+  speed: 800,                         // px/s during the lunge
+  cooldown: 2.8,                      // seconds before he can lunge again
 };
 
 export const FARMER = {
@@ -32,6 +51,7 @@ export const FARMER = {
 export const LIVES = 3;
 export const INVULN_SECONDS = 2;
 export const CORN_SCORE = 25;
+export const GOLDEN_SCORE = 150;
 export const CLOSE_SCORE = 50;
 export const CLOSE_FARMER_GAP = 15 * PPM;  // near-miss counts when farmer is this close
 

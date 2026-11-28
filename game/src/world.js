@@ -2,11 +2,19 @@
 // built deterministically from a seed, plus background/world drawing and
 // the solid-body collision the turkey runs against.
 
-import { GROUND_Y, PPM, TRACK_METERS, VIEW_W, stageAt } from './config.js';
+import { GROUND_Y, PPM, STAGES, TRACK_METERS, VIEW_W, stageAt } from './config.js';
 import { makeRng } from './random.js';
 import * as S from './sprites.js';
 
 const OVEN_CYCLE = 3.6; // seconds: idle, glow, burst, cool
+
+// The last stretch before the Freedom Gate is an outdoor clearing: the
+// kitchen gives way to meadow, so the escape ends under an open sky.
+const GATE_CLEARING_FROM = TRACK_METERS - 12;
+const MEADOW = { ...STAGES[1], id: 'fields' };
+export function stageAtVisual(meters) {
+  return meters >= GATE_CLEARING_FROM ? MEADOW : stageAt(meters);
+}
 
 export function ovenState(oven, time) {
   const t = ((time + oven.phase) % OVEN_CYCLE + OVEN_CYCLE) % OVEN_CYCLE;
@@ -24,9 +32,12 @@ export class World {
     this.muds = [];       // {x, w}
     this.ovens = [];      // {x, w, h, phase}
     this.knives = [];     // {x, state, y, wait}
-    this.corns = [];      // {x, y, taken}
+    this.corns = [];      // {x, y, taken, golden}
     this.bgFar = [];      // {kind, x, s}
     this.bgMid = [];
+    this.decor = [];      // ground-level dressing {kind, x, s, text}
+    this.clouds = [];     // {x, y, s}
+    this.birds = [];      // {x, y, phase}
     this.gateX = TRACK_METERS * PPM;
     this.build(rng);
   }
@@ -84,16 +95,45 @@ export class World {
       if (rng.chance(0.45)) cornRow(m + rng.range(2, 5), 2, rng.chance(0.5) ? 58 : 0);
     }
 
+    // ---- golden corn: a few of the ordinary cobs are rare golden ones
+    for (const c of this.corns) if (rng.chance(0.07)) c.golden = true;
+    if (!this.corns.some(c => c.golden)) {
+      const mid = this.corns[Math.floor(this.corns.length / 2)];
+      if (mid) mid.golden = true;
+    }
+
     // ---- background dressing, world-anchored for parallax
     this.bgFar.push({ kind: 'barn', x: 22 * M, s: 1 });
     this.bgFar.push({ kind: 'windmill', x: 372 * M, s: 1 });
-    for (let x = 120; x < 880; x += rng.range(46, 80)) {
-      if (x > 600) this.bgFar.push({ kind: rng.chance(0.5) ? 'cabinet' : 'pan', x: x * M, s: rng.range(0.8, 1.15) });
+    for (let x = 120; x < 880; x += rng.range(26, 44)) {
+      if (x > 600) this.bgFar.push({ kind: rng.pick(['cabinet', 'pan', 'shelf', 'utensils']), x: x * M, s: rng.range(0.8, 1.15) });
       else this.bgFar.push({ kind: 'tree', x: x * M, s: rng.range(0.8, 1.3) });
     }
     for (let x = 26; x < 895; x += rng.range(24, 44)) {
       if (x < 600 && rng.chance(0.6)) this.bgMid.push({ kind: 'fencebit', x: x * M, s: 1 });
       else if (x >= 600) this.bgMid.push({ kind: 'cabinetLow', x: x * M, s: rng.range(0.7, 1) });
+    }
+
+    // ---- ground-level dressing every few metres, so no screen is bare
+    const outdoorKinds = ['crate', 'barrel', 'pumpkins', 'cornrow', 'grass'];
+    for (let x = 9; x < 892; x += rng.range(7.5, 13)) {
+      if (x > 600) {
+        if (rng.chance(0.55)) this.decor.push({ kind: rng.pick(['crate', 'barrel']), x: x * M, s: rng.range(0.85, 1.15) });
+      } else {
+        this.decor.push({ kind: rng.pick(outdoorKinds), x: x * M, s: rng.range(0.8, 1.2) });
+      }
+    }
+    this.decor.push({ kind: 'sign', x: 10 * M, s: 1, text: 'FARMYARD' });
+    this.decor.push({ kind: 'sign', x: 305 * M, s: 1, text: 'THE FIELDS' });
+    this.decor.push({ kind: 'sign', x: 605 * M, s: 1, text: 'THE KITCHEN' });
+    this.decor.push({ kind: 'sign', x: 852 * M, s: 1, text: 'FREEDOM →' });
+
+    // ---- clouds and birds for the outdoor sky
+    for (let x = 0; x < 620; x += rng.range(30, 58)) {
+      this.clouds.push({ x: x * M, y: rng.range(46, 168), s: rng.range(0.75, 1.55) });
+    }
+    for (let i = 0; i < 7; i++) {
+      this.birds.push({ x: rng.range(30, 560) * M, y: rng.range(70, 190), phase: rng.range(0, 6) });
     }
   }
 
@@ -164,31 +204,76 @@ export class World {
 
   // ------------------------------------------------------------- drawing
   drawBackground(ctx, camX, time) {
-    const centre = stageAt((camX + VIEW_W / 2) / PPM);
+    const centre = stageAtVisual((camX + VIEW_W / 2) / PPM);
     const grad = ctx.createLinearGradient(0, 0, 0, GROUND_Y);
     grad.addColorStop(0, centre.sky[0]);
     grad.addColorStop(1, centre.sky[1]);
     ctx.fillStyle = grad;
     ctx.fillRect(0, 0, VIEW_W, GROUND_Y + 2);
-    // the sun, low and golden (not in the kitchen)
+    // the sun, low and golden, with a soft halo (not in the kitchen)
     if (centre.id !== 'kitchen') {
-      ctx.fillStyle = 'rgba(255,214,110,0.9)';
-      ctx.beginPath(); ctx.arc(1080 - camX * 0.02 % 60, 96, 44, 0, Math.PI * 2); ctx.fill();
-      ctx.fillStyle = 'rgba(255,224,150,0.35)';
-      ctx.beginPath(); ctx.arc(1080 - camX * 0.02 % 60, 96, 66, 0, Math.PI * 2); ctx.fill();
+      const sunX = 1080 - camX * 0.02 % 60, sunY = 100;
+      const halo = ctx.createRadialGradient(sunX, sunY, 10, sunX, sunY, 130);
+      halo.addColorStop(0, 'rgba(255,226,150,0.75)');
+      halo.addColorStop(0.35, 'rgba(255,214,110,0.28)');
+      halo.addColorStop(1, 'rgba(255,214,110,0)');
+      ctx.fillStyle = halo;
+      ctx.fillRect(sunX - 130, sunY - 130, 260, 260);
+      ctx.fillStyle = '#ffda78';
+      ctx.beginPath(); ctx.arc(sunX, sunY, 42, 0, Math.PI * 2); ctx.fill();
+      // soft clouds drifting far behind everything (parallax 0.1)
+      for (const c of this.clouds) {
+        const sx = c.x - camX * 0.1 + Math.sin(time * 0.05 + c.y) * 6;
+        if (sx < -140 || sx > VIEW_W + 140) continue;
+        S.drawCloud(ctx, sx, c.y, c.s);
+      }
+      // birds crossing the sky
+      for (const b of this.birds) {
+        const sx = b.x - camX * 0.16 - time * 9;
+        const wrapped = ((sx % (VIEW_W + 240)) + VIEW_W + 240) % (VIEW_W + 240) - 120;
+        S.drawBird(ctx, wrapped, b.y + Math.sin(time * 0.9 + b.phase) * 7, time * 7 + b.phase);
+      }
     }
 
     if (centre.id === 'kitchen') {
-      // kitchen wall: warm tiles and a dado line
-      ctx.fillStyle = 'rgba(190,150,95,0.5)';
-      ctx.fillRect(0, 300, VIEW_W, 322);
-      ctx.strokeStyle = 'rgba(120,82,40,0.35)'; ctx.lineWidth = 2;
+      // kitchen wall: a full grid of warm tiles, a dado line, a picture rail
+      ctx.fillStyle = 'rgba(196,158,102,0.42)';
+      ctx.fillRect(0, 96, VIEW_W, GROUND_Y - 96);
+      ctx.strokeStyle = 'rgba(120,82,40,0.30)'; ctx.lineWidth = 2;
       const off = -(camX * 0.3) % 84;
-      for (let x = off; x < VIEW_W; x += 84) { ctx.beginPath(); ctx.moveTo(x, 300); ctx.lineTo(x, GROUND_Y); ctx.stroke(); }
+      for (let x = off; x < VIEW_W; x += 84) { ctx.beginPath(); ctx.moveTo(x, 96); ctx.lineTo(x, GROUND_Y); ctx.stroke(); }
+      const offY = 96;
+      for (let y = offY; y < GROUND_Y; y += 62) { ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(VIEW_W, y); ctx.stroke(); }
+      ctx.strokeStyle = 'rgba(90,58,26,0.55)';
       ctx.beginPath(); ctx.moveTo(0, 384); ctx.lineTo(VIEW_W, 384); ctx.stroke();
+      ctx.fillStyle = 'rgba(120,82,40,0.35)';
+      ctx.fillRect(0, 92, VIEW_W, 5);
+      // wall dressing on a fixed rhythm (parallax 0.3, hashed by index so
+      // the same shelf stands anywhere): no stretch of wall is ever bare
+      const wallKinds = ['shelf', 'utensils', 'window', 'pan', 'shelf', 'utensils'];
+      const wallI0 = Math.floor((camX * 0.3 - 200) / 330);
+      for (let i = wallI0; i < wallI0 + 6; i++) {
+        const sx = i * 330 + Math.sin(i * 7.31) * 30 - camX * 0.3;
+        if (sx < -220 || sx > VIEW_W + 60) continue;
+        const kind = wallKinds[((i % wallKinds.length) + wallKinds.length) % wallKinds.length];
+        if (kind === 'shelf') S.drawShelf(ctx, sx, 150, 150);
+        else if (kind === 'utensils') S.drawUtensilRail(ctx, sx, 138, 170);
+        else if (kind === 'window') S.drawWindow(ctx, sx + 16, 128);
+        else S.drawHangingPan(ctx, sx + 60, 132, 1.15);
+      }
     } else {
+      // a tree line along the horizon, behind the hills (parallax 0.22);
+      // indices are hashed so the same trees stand anywhere on the track
+      const treeI0 = Math.floor((camX * 0.22 - 160) / 97);
+      for (let i = treeI0; i < treeI0 + 18; i++) {
+        const wx = i * 97 + Math.sin(i * 12.9898) * 26;
+        const sx = wx - camX * 0.22;
+        if (sx < -90 || sx > VIEW_W + 90) continue;
+        const s = 0.5 + (Math.sin(i * 78.233) * 0.5 + 0.5) * 0.35;
+        S.drawTree(ctx, sx, 512 + Math.sin(i * 3.7) * 8, s);
+      }
       // rolling hills, two parallax bands
-      for (const [par, col, base, amp] of [[0.18, centre.hill, 470, 26], [0.34, centre.far, 520, 20]]) {
+      for (const [par, col, base, amp] of [[0.18, centre.hill, 452, 26], [0.34, centre.far, 512, 20]]) {
         ctx.fillStyle = col;
         ctx.beginPath(); ctx.moveTo(0, GROUND_Y);
         for (let sx = 0; sx <= VIEW_W; sx += 32) {
@@ -211,6 +296,8 @@ export class World {
       else if (p.kind === 'tree') S.drawTree(ctx, sx, GROUND_Y - 56, p.s);
       else if (p.kind === 'cabinet') S.drawCabinet(ctx, sx, 330, 120 * p.s);
       else if (p.kind === 'pan') S.drawHangingPan(ctx, sx, 322, p.s);
+      else if (p.kind === 'shelf') S.drawShelf(ctx, sx, 168, 150 * p.s);
+      else if (p.kind === 'utensils') S.drawUtensilRail(ctx, sx, 148, 170 * p.s);
     }
     // mid props (parallax 0.7)
     for (const p of this.bgMid) {
@@ -226,16 +313,53 @@ export class World {
     const x0 = Math.max(0, Math.floor(camX / PPM) - 2);
     const x1 = Math.min(TRACK_METERS + 30, Math.ceil((camX + VIEW_W) / PPM) + 2);
     for (let mtr = x0; mtr < x1; mtr++) {
-      const st = stageAt(mtr);
+      const st = stageAtVisual(mtr);
       const sx = mtr * PPM - camX;
       ctx.fillStyle = (mtr % 2 === 0) ? st.ground : st.groundDark;
       ctx.fillRect(sx, GROUND_Y, PPM + 1, 720 - GROUND_Y);
-      ctx.fillStyle = st.strip;
-      if (st.id === 'kitchen') ctx.fillRect(sx, GROUND_Y, PPM + 1, 7);
-      else ctx.fillRect(sx + 6, GROUND_Y + 12 + (mtr % 3) * 22, 20, 5);
+      if (st.id === 'kitchen') {
+        // a checkered kitchen floor under a glossy top strip
+        ctx.fillStyle = st.strip;
+        ctx.fillRect(sx, GROUND_Y, PPM + 1, 7);
+        for (let row = 0; row < 3; row++) {
+          for (let col = 0; col < 2; col++) {
+            if ((mtr * 2 + col + row) % 2 === 0) continue;
+            ctx.fillStyle = 'rgba(255,230,180,0.13)';
+            ctx.fillRect(sx + col * 20, GROUND_Y + 14 + row * 27, 20, 27);
+          }
+        }
+      } else {
+        // plank seams and knots outdoors, plus grass and stones by metre hash
+        ctx.fillStyle = st.strip;
+        ctx.fillRect(sx + 6, GROUND_Y + 12 + (mtr % 3) * 22, 20, 5);
+        ctx.fillStyle = 'rgba(60,32,8,0.35)';
+        ctx.fillRect(sx, GROUND_Y + 56, PPM + 1, 3);
+        const h1 = Math.abs(Math.sin(mtr * 12.9898) * 43758.5453) % 1;
+        if (h1 < 0.62) S.drawGrassTuft(ctx, sx + 6 + h1 * 26, GROUND_Y + 2, 0.9 + h1 * 0.5, st.id === 'fields' ? '#8a7a2a' : '#75852e');
+        if (h1 > 0.78) {
+          ctx.fillStyle = 'rgba(210,190,160,0.5)';
+          ctx.beginPath(); ctx.ellipse(sx + 10 + h1 * 18, GROUND_Y + 30 + h1 * 30, 5, 3, 0, 0, Math.PI * 2); ctx.fill();
+        }
+      }
     }
     ctx.fillStyle = 'rgba(60,32,8,0.85)';
     ctx.fillRect(0, GROUND_Y - 2, VIEW_W, 3);
+    // ground-level dressing: crates, barrels, pumpkin patches, corn rows, signs
+    for (const d of this.decor) {
+      const sx = d.x - camX;
+      if (sx < -200 || sx > VIEW_W + 60) continue;
+      if (d.kind === 'crate') S.drawCrate(ctx, sx, GROUND_Y, d.s);
+      else if (d.kind === 'barrel') S.drawBarrel(ctx, sx, GROUND_Y, d.s);
+      else if (d.kind === 'pumpkins') {
+        S.drawPumpkin(ctx, sx, GROUND_Y, 54 * d.s);
+        S.drawPumpkin(ctx, sx + 44 * d.s, GROUND_Y, 40 * d.s);
+        S.drawPumpkin(ctx, sx + 20 * d.s, GROUND_Y, 32 * d.s);
+      } else if (d.kind === 'cornrow') S.drawCornStalks(ctx, sx, GROUND_Y, d.s);
+      else if (d.kind === 'grass') {
+        S.drawGrassTuft(ctx, sx, GROUND_Y + 2, 1.3 * d.s);
+        S.drawGrassTuft(ctx, sx + 26, GROUND_Y + 2, d.s);
+      } else if (d.kind === 'sign') S.drawSignPost(ctx, sx, GROUND_Y, d.text);
+    }
     // distance signs every 100 m
     ctx.font = 'bold 13px Georgia, serif'; ctx.textAlign = 'center';
     for (let mtr = 100; mtr < TRACK_METERS; mtr += 100) {
@@ -254,12 +378,14 @@ export class World {
       ctx.fillStyle = 'rgba(140,100,50,0.7)';
       ctx.beginPath(); ctx.ellipse(sx + z.w / 2 - 12, GROUND_Y + 7, z.w / 4, 4.5, 0, 0, Math.PI * 2); ctx.fill();
     }
-    // corn pickups (bobbing gently)
+    // corn pickups (bobbing gently); golden ones glow and sparkle
     for (const c of this.corns) {
       if (c.taken) continue;
       const sx = c.x - camX;
       if (sx < -30 || sx > VIEW_W + 30) continue;
-      S.drawCorn(ctx, sx, GROUND_Y - 14 - c.y - Math.sin(time * 3 + c.x * 0.05) * 3);
+      const cy = GROUND_Y - 14 - c.y - Math.sin(time * 3 + c.x * 0.05) * 3;
+      if (c.golden) S.drawGoldenCorn(ctx, sx, cy, time);
+      else S.drawCorn(ctx, sx, cy);
     }
     // haystacks behind the turkey
     for (const s of this.haystacks) {
@@ -282,6 +408,7 @@ export class World {
       if (sx < -260 || sx > VIEW_W + 60) continue;
       const st = ovenState(ov, time);
       S.drawOven(ctx, sx, GROUND_Y, ov.w, ov.h, st.heat, st.burst, time);
+      S.drawOvenSmoke(ctx, sx + 18, GROUND_Y - ov.h - 12, time, ov.phase * 0.27);
     }
     // falling knives and their warning shadows
     for (const k of this.knives) {

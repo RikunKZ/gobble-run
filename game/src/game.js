@@ -2,13 +2,13 @@
 // caught / escaped), turkey physics, scoring, lives, camera and screens.
 
 import {
-  CLOSE_FARMER_GAP, CLOSE_SCORE, CORN_SCORE, GRAVITY, GROUND_Y, INVULN_SECONDS,
-  LIVES, PPM, TRACK_METERS, TURKEY, VIEW_W,
+  CLOSE_FARMER_GAP, CLOSE_SCORE, CORN_SCORE, GOLDEN_SCORE, GRAVITY, GROUND_Y, INVULN_SECONDS,
+  LIVES, PPM, STAMINA, TRACK_METERS, TURKEY, VIEW_W,
 } from './config.js';
 import { World, ovenState } from './world.js';
 import { Farmer } from './farmer.js';
 import { drawHUD, Popups } from './hud.js';
-import { drawFarmer, drawTurkey } from './sprites.js';
+import { drawFarmer, drawTurkey, drawTurkeyPeek } from './sprites.js';
 
 const BEST_KEY = 'gobble-run-best';
 
@@ -39,6 +39,7 @@ export class Game {
       onGround: true, groundLevel: 0, coyoteT: 0, jumpBufT: 0,
       invulnT: 0, boostT: 0, stumbleT: 0, hidden: false, ducking: false,
       phase: 0, lastAirT: 9,
+      stamina: STAMINA.max, dashT: 0, dashing: false, wasDashing: false,
     };
     this.farmer = new Farmer();
     this.farmer.reset(this.turkey.x);
@@ -106,11 +107,28 @@ export class Game {
     t.ducking = this.input.down('down') && t.onGround;
     t.hidden = t.ducking && !!stack;
     const inMud = world.inMud(t);
-    const maxSpeed = TURKEY.maxSpeed * (inMud ? 0.45 : 1) * (t.boostT > 0 ? 1.3 : 1);
+
+    // --- dashing: Shift held, or the burst a double-tap → grants. It
+    // drains stamina; stamina refills while the turkey is not dashing.
+    if (this.input.hit('dash') && t.stamina > STAMINA.tapCost && !t.hidden) t.dashT = STAMINA.tapBurst;
+    t.dashT = Math.max(0, t.dashT - dt);
+    const dashHeld = this.input.down('dash') || t.dashT > 0;
+    t.dashing = dashHeld && t.stamina > 0 && !t.hidden && !t.ducking && !inMud;
+    if (t.dashing) {
+      t.stamina = Math.max(0, t.stamina - STAMINA.drainPerSec * dt);
+      if (!t.wasDashing) this.sound.dash();
+    } else {
+      t.stamina = Math.min(STAMINA.max, t.stamina + STAMINA.regenPerSec * dt);
+    }
+    t.wasDashing = t.dashing;
+
+    const maxSpeed = (t.dashing ? TURKEY.dashSpeed : TURKEY.maxSpeed)
+      * (inMud ? 0.45 : 1) * (t.boostT > 0 ? 1.3 : 1);
     let dir = 0;
     if (!t.hidden) {
       if (this.input.down('left')) dir -= 1;
       if (this.input.down('right')) dir += 1;
+      if (t.dashing) dir = Math.max(dir, 1);   // a dash always surges forward
     }
     const accel = TURKEY.accel * (inMud ? 0.55 : 1);
     if (dir !== 0) t.vx += dir * accel * dt;
@@ -167,15 +185,21 @@ export class Game {
       }
     }
 
-    // --- corn pickups
+    // --- corn pickups (a rare golden cob is worth six ordinary ones)
     for (const c of world.corns) {
       if (c.taken || Math.abs(c.x - t.x) > 34) continue;
       if (Math.abs((t.y + 18) - c.y) < 46) {
         c.taken = true;
         this.corn++;
-        this.score += CORN_SCORE;
-        this.popups.add(t.x - this.camX, 330, `+${CORN_SCORE}`, '#ffe066');
-        this.sound.corn();
+        if (c.golden) {
+          this.score += GOLDEN_SCORE;
+          this.popups.add(t.x - this.camX, 320, `+${GOLDEN_SCORE} GOLDEN!`, '#ffd94d');
+          this.sound.goldenCorn();
+        } else {
+          this.score += CORN_SCORE;
+          this.popups.add(t.x - this.camX, 330, `+${CORN_SCORE}`, '#ffe066');
+          this.sound.corn();
+        }
       }
     }
 
@@ -203,6 +227,12 @@ export class Game {
       else if (ev === 'spotted') {
         this.popups.add(t.x - this.camX, 260, 'SPOTTED!', '#ff8a5c');
         this.sound.gobble();
+      } else if (ev === 'lunge-warn') {
+        this.sound.alert();
+      } else if (ev === 'lunge-missed') {
+        this.score += CLOSE_SCORE;
+        this.popups.add(t.x - this.camX, 285, `+${CLOSE_SCORE} CLOSE!`, '#ffd34d');
+        this.sound.closeCall();
       }
     }
 
@@ -297,16 +327,22 @@ export class Game {
     if (fsx > -90 && fsx < VIEW_W + 90) {
       drawFarmer(ctx, fsx, GROUND_Y, {
         phase: this.farmer.phase, facing: this.farmer.facing,
-        run: Math.abs(this.farmer.vx) > 24, confused: this.farmer.confused,
+        run: Math.abs(this.farmer.vx) > 24,
+        mark: this.farmer.mark,
+        crouch: this.farmer.lungePhase === 'windup',
+        lunge: this.farmer.lungePhase === 'lunge',
       });
     }
     // the turkey (blinking while invulnerable)
     const tsx = t.x - this.camX;
     ctx.save();
     if (t.invulnT > 0 && Math.floor(this.time * 14) % 2 === 0) ctx.globalAlpha = 0.35;
-    drawTurkey(ctx, tsx, GROUND_Y - t.y, { phase: t.phase, duck: t.ducking, airborne: !t.onGround });
+    if (!t.hidden) drawTurkey(ctx, tsx, GROUND_Y - t.y, { phase: t.phase, duck: t.ducking, airborne: !t.onGround, dash: t.dashing });
     ctx.restore();
     this.world.drawHaystackFronts(ctx, this.camX);
+    // hidden in a haystack, only a tail tip and a wary head peek out,
+    // drawn over the straw so the hiding reads at a glance
+    if (t.hidden) drawTurkeyPeek(ctx, tsx, GROUND_Y - t.y, { phase: t.phase });
     this.drawParticles(ctx);
     drawHUD(ctx, this, this.time);
     this.popups.draw(ctx);
@@ -370,7 +406,7 @@ export class Game {
     ctx.fillStyle = '#f3e2c7';
     ctx.font = '19px Georgia, serif';
     ctx.fillText('← → or A/D move · ↑ / W / Space jump · ↓ / S duck & hide in haystacks', 720, 466);
-    ctx.fillText('P pause · M mute · Reach the Freedom Gate at 900 m!', 720, 494);
+    ctx.fillText('Shift or double-tap → to DASH · P pause · M mute · Freedom Gate at 900 m!', 720, 494);
     if (this.best > 0) {
       ctx.fillStyle = '#ffd98a';
       ctx.font = 'bold 19px Georgia, serif';
